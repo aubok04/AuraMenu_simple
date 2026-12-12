@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AuraMenu Maroc — AI Table AR</title>
+  <title>AuraMenu Maroc — Menu & AI Table AR</title>
   <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/ort.min.js"></script>
   <style>
@@ -16,14 +16,10 @@
 
     .box { background: #18181b; border: 1px solid #27272a; border-radius: 16px; padding: 16px; margin-bottom: 16px; }
     .card { background: #121215; border: 1px solid #27272a; border-radius: 12px; padding: 12px; margin-bottom: 10px; cursor: pointer; transition: 0.15s; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-    .card.active, .card:hover { border-color: #f59e0b; }
-    .card-left { display: flex; align-items: center; gap: 10px; }
-    .card-left img { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; border: 1px solid #27272a; }
-    .card-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-    .price { color: #f59e0b; font-weight: bold; white-space: nowrap; }
-
-    input, select { width: 100%; background: #0f0f11; border: 1px solid #27272a; color: #fff; padding: 9px 11px; border-radius: 10px; margin-bottom: 10px; font-size: 13px; }
-    label { display: block; font-size: 12px; color: #a1a1aa; margin-bottom: 4px; }
+    .card.active, .card:hover { border-color: #f59e0b; background: #1c1917; }
+    .card-left { display: flex; align-items: center; gap: 12px; }
+    .card-left img { width: 52px; height: 52px; border-radius: 10px; object-fit: cover; border: 1px solid #27272a; }
+    .price { color: #f59e0b; font-weight: bold; white-space: nowrap; font-size: 14px; }
 
     .viewer-box { position: relative; background: #18181b; border: 1px solid #27272a; border-radius: 20px; height: 78vh; min-height: 500px; overflow: hidden; user-select: none; }
     video#cam { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; z-index: 1; }
@@ -92,7 +88,6 @@
     button { background: #f59e0b; color: #000; border: none; padding: 9px 14px; border-radius: 10px; font-weight: bold; font-size: 13px; cursor: pointer; }
     button.secondary { background: #27272a; color: #fff; }
     button.active-pill { background: #16a34a; color: #fff; }
-    button.danger { background: #7f1d1d; color: #fecaca; padding: 4px 8px; font-size: 11px; border-radius: 7px; }
     button.sm { padding: 6px 10px; font-size: 12px; }
 
     #arViewport.is-fullscreen {
@@ -108,49 +103,37 @@
       background: #000 !important;
     }
 
-    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.8); z-index: 100000; align-items: center; justify-content: center; padding: 16px; }
-    .modal-backdrop.open { display: flex; }
-    .modal-card { background: #18181b; border: 1px solid #3f3f46; border-radius: 18px; padding: 20px; max-width: 360px; width: 100%; text-align: center; }
-    .modal-card img { background: #fff; padding: 8px; border-radius: 12px; margin: 12px auto; display: block; }
+    .toast {
+      display: none;
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #16a34a;
+      color: #fff;
+      padding: 12px 20px;
+      border-radius: 12px;
+      font-weight: 600;
+      font-size: 14px;
+      z-index: 100001;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+    }
   </style>
 </head>
 <body>
   <header>
     <div>
       <h1>AuraMenu Maroc</h1>
-      <p style="color:#a1a1aa;margin:2px 0 0;font-size:12px">AI YOLOv8-Seg Automatic Table Detection + 3D AR</p>
+      <p style="color:#a1a1aa;margin:2px 0 0;font-size:12px">Select a dish to preview in 3D or place on your table with AI AR</p>
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button onclick="startAutoTableFull()">Auto Table AR (AI)</button>
-      <button class="secondary" onclick="openQrModal()">Scan QR (Wi-Fi)</button>
-    </div>
+    <button onclick="startAutoTableFull()">View on My Table (AR)</button>
   </header>
 
   <div class="container">
     <div>
       <div class="box">
-        <h3 style="margin:0 0 12px;font-size:16px">Menu</h3>
-        <div id="menuList">Loading dishes...</div>
-      </div>
-
-      <div class="box">
-        <h3 style="margin:0 0 10px;font-size:16px">Add New Dish</h3>
-        <form id="addForm">
-          <input type="text" id="dishName" placeholder="Dish name (e.g. Moroccan Tagine)" required />
-          <input type="number" id="dishPrice" placeholder="Price in MAD (e.g. 100)" required />
-          <input type="text" id="dishDesc" placeholder="Short description" />
-
-          <label>Select Saved 3D Dish Model:</label>
-          <select id="existingModelSelect">
-            <option value="">-- Choose a 3D model --</option>
-          </select>
-
-          <label>Upload Dish Photo (Auto-generates 3D model):</label>
-          <input type="file" id="dishFile" accept="image/*,.glb" />
-
-          <button type="submit" id="saveBtn" style="width:100%">Save Dish</button>
-        </form>
-        <p id="formStatus" style="font-size:12px;color:#f59e0b;margin:8px 0 0"></p>
+        <h3 style="margin:0 0 12px;font-size:16px">Restaurant Menu</h3>
+        <div id="menuList">Loading menu...</div>
       </div>
     </div>
 
@@ -193,20 +176,12 @@
 
       <div class="controls">
         <button id="tableBtn" onclick="toggleTableCam()">Auto Table AR</button>
-        <button class="secondary" onclick="orderDish()">Order Now</button>
+        <button class="secondary" onclick="orderDish()">Order Dish</button>
       </div>
     </div>
   </div>
 
-  <div class="modal-backdrop" id="qrModal" onclick="if(event.target===this) closeQrModal()">
-    <div class="modal-card">
-      <h3 style="margin:0 0 6px;color:#f59e0b">Open on Android Phone</h3>
-      <p style="font-size:12px;color:#a1a1aa;margin:0">Connect phone to the same Wi-Fi, scan QR, and tap <b>Advanced → Proceed</b> once for HTTPS camera access.</p>
-      <img id="qrImg" src="" alt="QR Code" width="230" height="230" />
-      <p id="qrUrlText" style="font-size:12px;color:#e4e4e7;word-break:break-all;margin:6px 0 12px"></p>
-      <button class="secondary" style="width:100%" onclick="closeQrModal()">Close</button>
-    </div>
-  </div>
+  <div class="toast" id="orderToast"></div>
 
   <script>
     let dishes = [];
@@ -301,18 +276,6 @@
       dragging = false;
       movable.classList.remove("dragging");
     });
-
-    async function openQrModal() {
-      const modal = document.getElementById("qrModal");
-      modal.classList.add("open");
-      const res = await fetch("/api/qr");
-      const data = await res.json();
-      document.getElementById("qrImg").src = data.qrDataUrl;
-      document.getElementById("qrUrlText").textContent = data.url;
-    }
-    function closeQrModal() {
-      document.getElementById("qrModal").classList.remove("open");
-    }
 
     async function initYoloSeg() {
       if (yoloSession) return yoloSession;
@@ -549,20 +512,12 @@
       }
     }
 
-    async function loadAvailableModels() {
-      const res = await fetch("/api/models");
-      const files = await res.json();
-      const sel = document.getElementById("existingModelSelect");
-      sel.innerHTML = `<option value="">-- Choose a 3D model (${files.length} found) --</option>` +
-        files.map(f => `<option value="${f}">${f}</option>`).join("");
-    }
-
     async function loadMenu() {
       const res = await fetch("/api/dishes");
       dishes = await res.json();
       const list = document.getElementById("menuList");
       if (dishes.length === 0) {
-        list.innerHTML = `<p style="color:#a1a1aa;font-size:13px">Menu is empty. Add your dishes below!</p>`;
+        list.innerHTML = `<p style="color:#a1a1aa;font-size:13px">No dishes available right now.</p>`;
         document.getElementById("viewer").removeAttribute("src");
         selected = null;
         return;
@@ -570,16 +525,13 @@
       list.innerHTML = dishes.map((d, i) => `
         <div class="card ${i === 0 ? "active" : ""}" onclick="selectDish(${i}, this)">
           <div class="card-left">
-            ${d.imageUrl ? `<img src="${d.imageUrl}" alt="" />` : ""}
+            ${d.imageUrl ? `<img src="${d.imageUrl}" alt="${d.name}" />` : ""}
             <div>
               <h4 style="margin:0 0 4px">${d.name}</h4>
               <p style="margin:0;color:#a1a1aa;font-size:12px">${d.description || ""}</p>
             </div>
           </div>
-          <div class="card-right">
-            <span class="price">${d.price} MAD</span>
-            <button class="danger" onclick="deleteDish(event, '${d._id}')">Delete</button>
-          </div>
+          <span class="price">${d.price} MAD</span>
         </div>
       `).join("");
       selectDish(0);
@@ -592,51 +544,14 @@
       document.getElementById("viewer").setAttribute("src", selected.modelUrl);
     }
 
-    async function deleteDish(e, id) {
-      e.stopPropagation();
-      await fetch(`/api/dishes/${id}`, { method: "DELETE" });
-      await loadMenu();
-    }
-
-    document.getElementById("addForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById("saveBtn");
-      const status = document.getElementById("formStatus");
-      btn.disabled = true;
-      status.textContent = "Saving...";
-
-      const formData = new FormData();
-      formData.append("name", document.getElementById("dishName").value);
-      formData.append("price", document.getElementById("dishPrice").value);
-      formData.append("description", document.getElementById("dishDesc").value);
-      formData.append("existingModel", document.getElementById("existingModelSelect").value);
-
-      const fileInput = document.getElementById("dishFile");
-      if (fileInput.files[0]) formData.append("file", fileInput.files[0]);
-
-      try {
-        const res = await fetch("/api/dishes", { method: "POST", body: formData });
-        const data = await res.json();
-        if (!res.ok) {
-          status.textContent = data.error || "Error saving dish.";
-        } else {
-          status.textContent = "Saved to MongoDB!";
-          document.getElementById("addForm").reset();
-          await loadAvailableModels();
-          await loadMenu();
-        }
-      } catch (err) {
-        status.textContent = "Network error.";
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
     function orderDish() {
-      if (selected) alert(`Order confirmed: ${selected.name} — ${selected.price} MAD`);
+      if (!selected) return;
+      const toast = document.getElementById("orderToast");
+      toast.textContent = `Order sent to kitchen: ${selected.name} (${selected.price} MAD)`;
+      toast.style.display = "block";
+      setTimeout(() => { toast.style.display = "none"; }, 3500);
     }
 
-    loadAvailableModels();
     loadMenu();
   </script>
 </body>

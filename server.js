@@ -1,4 +1,5 @@
-﻿require("dotenv").config();
+﻿require("dns").setServers(["8.8.8.8", "1.1.1.1"]);
+require("dotenv").config();
 const express = require("express");
 const mongoose = require("mongoose");
 const multer = require("multer");
@@ -10,16 +11,28 @@ const https = require("https");
 const selfsigned = require("selfsigned");
 const QRCode = require("qrcode");
 
+mongoose.set("bufferCommands", false);
+
 const app = express();
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
 
+const ADMIN_PIN = process.env.ADMIN_PIN || "1234";
 const modelsDir = path.join(__dirname, "public", "models");
 const uploadsDir = path.join(__dirname, "public", "uploads");
 fs.mkdirSync(modelsDir, { recursive: true });
 fs.mkdirSync(uploadsDir, { recursive: true });
 
 const upload = multer({ storage: multer.memoryStorage() });
+
+let DEFAULT_DISHES = [
+  { _id: "local-1", name: "Butter Chicken", price: 450, description: "Tender tandoor-kissed chicken in a velvety tomato-cream sauce.", imageUrl: "/uploads/butter_chicken.png", modelUrl: "/models/butter_chicken.glb" },
+  { _id: "local-2", name: "Truffle Tagliatelle", price: 550, description: "Hand-rolled egg tagliatelle with parmesan cream and black truffle.", imageUrl: "/uploads/truffle_tagliatelle.png", modelUrl: "/models/truffle_tagliatelle.glb" },
+  { _id: "local-3", name: "Italian Pizza Margherita", price: 420, description: "Wood-fired Neapolitan pizza with San Marzano tomatoes and mozzarella.", imageUrl: "/uploads/pizza_margherita.png", modelUrl: "/models/pizza_margherita.glb" },
+  { _id: "local-4", name: "Classic Burger", price: 350, description: "Juicy beef patty with melted cheddar on a toasted brioche bun.", imageUrl: "/uploads/classic_burger.png", modelUrl: "/models/classic_burger.glb" },
+  { _id: "local-5", name: "Sushi Platter", price: 750, description: "Chef's selection of 12 premium salmon, tuna, and nigiri pieces.", imageUrl: "/uploads/sushi_platter.png", modelUrl: "/models/sushi_platter.glb" },
+  { _id: "local-6", name: "Crispy Masala Dosa", price: 220, description: "Crispy golden crepe stuffed with spiced potato masala and chutney.", imageUrl: "/uploads/masala_dosa.png", modelUrl: "/models/masala_dosa.glb" }
+];
 
 function getLocalIP() {
   const nets = os.networkInterfaces();
@@ -35,23 +48,13 @@ function getLocalIP() {
   return fallback;
 }
 
-mongoose
-  .connect(process.env.MONGODB_URI)
-  .then(async () => {
-    console.log("Connected to MongoDB!");
-    if ((await Dish.countDocuments()) === 0) {
-      await Dish.insertMany([
-        { name: "Butter Chicken", price: 450, description: "Tender tandoor-kissed chicken in a velvety tomato-cream sauce.", imageUrl: "/uploads/butter_chicken.png", modelUrl: "/models/butter_chicken.glb" },
-        { name: "Truffle Tagliatelle", price: 550, description: "Hand-rolled egg tagliatelle with parmesan cream and black truffle.", imageUrl: "/uploads/truffle_tagliatelle.png", modelUrl: "/models/truffle_tagliatelle.glb" },
-        { name: "Italian Pizza Margherita", price: 420, description: "Wood-fired Neapolitan pizza with San Marzano tomatoes and mozzarella.", imageUrl: "/uploads/pizza_margherita.png", modelUrl: "/models/pizza_margherita.glb" },
-        { name: "Classic Burger", price: 350, description: "Juicy beef patty with melted cheddar on a toasted brioche bun.", imageUrl: "/uploads/classic_burger.png", modelUrl: "/models/classic_burger.glb" },
-        { name: "Sushi Platter", price: 750, description: "Chef's selection of 12 premium salmon, tuna, and nigiri pieces.", imageUrl: "/uploads/sushi_platter.png", modelUrl: "/models/sushi_platter.glb" },
-        { name: "Crispy Masala Dosa", price: 220, description: "Crispy golden crepe stuffed with spiced potato masala and chutney.", imageUrl: "/uploads/masala_dosa.png", modelUrl: "/models/masala_dosa.glb" }
-      ]);
-      console.log("Seeded 6 classic dishes!");
-    }
-  })
-  .catch((err) => console.error("MongoDB Error:", err.message));
+function requireAdmin(req, res, next) {
+  const pin = req.headers["x-admin-pin"];
+  if (pin !== ADMIN_PIN) {
+    return res.status(401).json({ error: "Unauthorized: Invalid Restaurant Admin PIN." });
+  }
+  next();
+}
 
 const DishSchema = new mongoose.Schema({
   name: String,
@@ -61,6 +64,34 @@ const DishSchema = new mongoose.Schema({
   modelUrl: String,
 });
 const Dish = mongoose.models.SimpleDish || mongoose.model("SimpleDish", DishSchema);
+
+if (process.env.MONGODB_URI) {
+  mongoose
+    .connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 })
+    .then(async () => {
+      console.log("Connected to MongoDB!");
+      if ((await Dish.countDocuments()) === 0) {
+        await Dish.insertMany(DEFAULT_DISHES.map(({ _id, ...rest }) => rest));
+        console.log("Seeded 6 classic dishes!");
+      }
+    })
+    .catch((err) => {
+      console.error("MongoDB Unreachable -> Running in Local Fallback Mode.");
+      console.error("Reason:", err.message);
+    });
+} else {
+  console.warn("MONGODB_URI missing in .env -> Running in Local Fallback Mode.");
+}
+
+app.get("/admin", (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "admin.html"));
+});
+
+app.post("/api/admin/login", (req, res) => {
+  const { pin } = req.body || {};
+  if (pin === ADMIN_PIN) return res.json({ ok: true });
+  res.status(401).json({ error: "Incorrect Admin PIN" });
+});
 
 app.get("/api/qr", async (req, res) => {
   try {
@@ -79,8 +110,15 @@ app.get("/api/models", (req, res) => {
 });
 
 app.get("/api/dishes", async (req, res) => {
-  const dishes = await Dish.find().sort({ _id: -1 });
-  res.json(dishes);
+  try {
+    if (mongoose.connection.readyState !== 1) {
+      return res.json(DEFAULT_DISHES);
+    }
+    const dishes = await Dish.find().sort({ _id: -1 }).maxTimeMS(4000);
+    res.json(dishes.length ? dishes : DEFAULT_DISHES);
+  } catch (err) {
+    res.json(DEFAULT_DISHES);
+  }
 });
 
 async function connectWithRetry(Client, space, opts, tries = 3) {
@@ -129,7 +167,7 @@ async function generate3DFromImage(imageBuffer, mimeType) {
   return `/models/${fileName}`;
 }
 
-app.post("/api/dishes", upload.single("file"), async (req, res) => {
+app.post("/api/dishes", requireAdmin, upload.single("file"), async (req, res) => {
   try {
     const { name, price, description, existingModel } = req.body;
     const file = req.file;
@@ -158,38 +196,57 @@ app.post("/api/dishes", upload.single("file"), async (req, res) => {
       return res.status(400).json({ error: "Upload a 2D dish photo or select a .glb file." });
     }
 
-    const dish = await Dish.create({
+    const payload = {
       name: name || "Moroccan Dish",
       price: Number(price) || 100,
       description: description || "",
       imageUrl: savedImageUrl,
       modelUrl: savedModelUrl,
-    });
+    };
 
-    res.json({ dish });
+    if (mongoose.connection.readyState === 1) {
+      const dish = await Dish.create(payload);
+      return res.json({ dish });
+    }
+
+    const localDish = { _id: `local-${Date.now()}`, ...payload };
+    DEFAULT_DISHES.unshift(localDish);
+    res.json({ dish: localDish });
   } catch (err) {
     console.error("3D Generation Error:", err);
     res.status(500).json({ error: err.message });
   }
 });
 
-app.put("/api/dishes/:id", async (req, res) => {
+app.put("/api/dishes/:id", requireAdmin, async (req, res) => {
   try {
     const { name, price, description } = req.body;
-    const dish = await Dish.findByIdAndUpdate(
-      req.params.id,
-      { name, price: Number(price) || 0, description },
-      { new: true }
-    );
-    res.json({ dish });
+    if (mongoose.connection.readyState === 1 && !req.params.id.startsWith("local-")) {
+      const dish = await Dish.findByIdAndUpdate(
+        req.params.id,
+        { name, price: Number(price) || 0, description },
+        { new: true }
+      );
+      return res.json({ dish });
+    }
+    const idx = DEFAULT_DISHES.findIndex((d) => d._id === req.params.id);
+    if (idx !== -1) {
+      DEFAULT_DISHES[idx] = { ...DEFAULT_DISHES[idx], name, price: Number(price) || 0, description };
+      return res.json({ dish: DEFAULT_DISHES[idx] });
+    }
+    res.status(404).json({ error: "Dish not found" });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.delete("/api/dishes/:id", async (req, res) => {
+app.delete("/api/dishes/:id", requireAdmin, async (req, res) => {
   try {
-    await Dish.findByIdAndDelete(req.params.id);
+    if (mongoose.connection.readyState === 1 && !req.params.id.startsWith("local-")) {
+      await Dish.findByIdAndDelete(req.params.id);
+      return res.json({ success: true });
+    }
+    DEFAULT_DISHES = DEFAULT_DISHES.filter((d) => d._id !== req.params.id);
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -221,10 +278,12 @@ app.delete("/api/dishes/:id", async (req, res) => {
   }
 
   http.createServer(app).listen(4000, "0.0.0.0", () => {
-    console.log(`PC Local:     http://localhost:4000`);
+    console.log(`Client Menu (PC):   http://localhost:4000`);
+    console.log(`Restaurant Admin:   http://localhost:4000/admin  (PIN: ${ADMIN_PIN})`);
   });
 
   https.createServer({ key: pems.private, cert: pems.cert }, app).listen(4443, "0.0.0.0", () => {
-    console.log(`Mobile AR:    https://${localIP}:4443  <-- Scan QR in browser!`);
+    console.log(`Client Mobile AR:   https://${localIP}:4443`);
+    console.log(`Admin Mobile:       https://${localIP}:4443/admin`);
   });
 })();
